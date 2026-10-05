@@ -122,6 +122,9 @@
 
     // Validation integration
     validationClass: '',         // 'is-valid' | 'is-invalid' passed programmatically
+
+    // Render location
+    appendToBody: true,          // append dropdown to document.body to break out of overflow
   };
 
   /* ─── Utility helpers ─────────────────────────────────────── */
@@ -427,7 +430,11 @@
 
     // Assemble
     wrapper.appendChild(control);
-    wrapper.appendChild(dropdown);
+    if (o.appendToBody) {
+      document.body.appendChild(dropdown);
+    } else {
+      wrapper.appendChild(dropdown);
+    }
     if (this.drawer) wrapper.appendChild(this.drawer);
     this.el.parentNode.insertBefore(wrapper, this.el.nextSibling);
 
@@ -558,10 +565,13 @@
 
     // Close on outside click
     this._onDocumentClick = function (e) {
-      if (self._isOpen && !self.wrapper.contains(e.target)) {
+      var isInsideWrapper = self.wrapper.contains(e.target);
+      var isInsideDropdown = self.opts.appendToBody && self.dropdown ? self.dropdown.contains(e.target) : false;
+      
+      if (self._isOpen && !isInsideWrapper && !isInsideDropdown) {
         self._close();
       }
-      if (self.wrapper.classList.contains('drawer-open') && !self.wrapper.contains(e.target)) {
+      if (self.wrapper.classList.contains('drawer-open') && !isInsideWrapper && !isInsideDropdown) {
         self._closeDrawer();
       }
     };
@@ -572,6 +582,15 @@
       if (self._isOpen) self._positionDropdown();
     };
     window.addEventListener('resize', this._onWindowResize);
+
+    this._onDocumentScroll = function (e) {
+      // Don't reposition if the scroll originated from inside the dropdown itself
+      var isInsideDropdown = self.opts.appendToBody && self.dropdown ? self.dropdown.contains(e.target) : false;
+      if (self._isOpen && self.opts.appendToBody && !isInsideDropdown) {
+        self._positionDropdown();
+      }
+    };
+    document.addEventListener('scroll', this._onDocumentScroll, true); // Use capture to catch all container scrolls
   };
 
   /* ─── Open / Close ────────────────────────────────────────── */
@@ -633,26 +652,22 @@
   /* ─── Position dropdown ───────────────────────────────────── */
   SelectR.prototype._positionDropdown = function () {
     var pos = this.opts.position;
-    if (pos === 'up') {
-      this.wrapper.classList.remove('selectr-drop-down');
-      this.wrapper.classList.add('selectr-drop-up');
-      this.dropdown.classList.remove('selectr-drop-down');
-      this.dropdown.classList.add('selectr-drop-up');
-      return;
-    }
-    if (pos === 'down') {
-      this.wrapper.classList.remove('selectr-drop-up');
-      this.wrapper.classList.add('selectr-drop-down');
-      this.dropdown.classList.remove('selectr-drop-up');
-      this.dropdown.classList.add('selectr-drop-down');
-      return;
-    }
-    // auto
     var rect = this.wrapper.getBoundingClientRect();
+    
     var spaceBelow = window.innerHeight - rect.bottom;
     var spaceAbove = rect.top;
     var ddHeight = Math.min(this.opts.maxHeight + 100, 320);
-    if (spaceBelow < ddHeight && spaceAbove > spaceBelow) {
+    
+    var dropUp = false;
+    if (pos === 'up') {
+      dropUp = true;
+    } else if (pos === 'auto') {
+      if (spaceBelow < ddHeight && spaceAbove > spaceBelow) {
+        dropUp = true;
+      }
+    }
+    
+    if (dropUp) {
       this.wrapper.classList.remove('selectr-drop-down');
       this.wrapper.classList.add('selectr-drop-up');
       this.dropdown.classList.remove('selectr-drop-down');
@@ -662,6 +677,31 @@
       this.wrapper.classList.add('selectr-drop-down');
       this.dropdown.classList.remove('selectr-drop-up');
       this.dropdown.classList.add('selectr-drop-down');
+    }
+    
+    if (this.opts.appendToBody) {
+      this.dropdown.style.setProperty('position', 'absolute', 'important');
+      this.dropdown.style.setProperty('z-index', '9999', 'important');
+      
+      // Override any cached CSS that might have min-width: 100%
+      var widthVal = this.opts.dropdownWidth || rect.width + 'px';
+      this.dropdown.style.setProperty('width', widthVal, 'important');
+      this.dropdown.style.setProperty('min-width', widthVal, 'important');
+      this.dropdown.style.setProperty('max-width', widthVal, 'important');
+      
+      // Safe scroll coordinates for all browsers
+      var scrollX = window.pageXOffset || document.documentElement.scrollLeft || 0;
+      var scrollY = window.pageYOffset || document.documentElement.scrollTop || 0;
+      
+      this.dropdown.style.setProperty('left', (rect.left + scrollX) + 'px', 'important');
+      
+      if (dropUp) {
+        this.dropdown.style.setProperty('top', 'auto', 'important');
+        this.dropdown.style.setProperty('bottom', (document.documentElement.scrollHeight - (rect.top + scrollY)) + 'px', 'important');
+      } else {
+        this.dropdown.style.setProperty('bottom', 'auto', 'important');
+        this.dropdown.style.setProperty('top', (rect.bottom + scrollY) + 'px', 'important');
+      }
     }
   };
 
@@ -1678,6 +1718,9 @@
     if (this.wrapper && this.wrapper.parentNode) {
       this.wrapper.parentNode.removeChild(this.wrapper);
     }
+    if (this.opts.appendToBody && this.dropdown && this.dropdown.parentNode) {
+      this.dropdown.parentNode.removeChild(this.dropdown);
+    }
     this.el.style.display = '';
     this.el.removeAttribute('aria-hidden');
     this.el.removeAttribute('tabindex');
@@ -1685,6 +1728,7 @@
 
     if (this._onDocumentClick) document.removeEventListener('click', this._onDocumentClick);
     if (this._onWindowResize) window.removeEventListener('resize', this._onWindowResize);
+    if (this._onDocumentScroll) document.removeEventListener('scroll', this._onDocumentScroll, true);
     if (this._onFormReset && this.el.form) this.el.form.removeEventListener('reset', this._onFormReset);
   };
 
