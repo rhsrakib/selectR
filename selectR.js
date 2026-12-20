@@ -579,7 +579,10 @@
 
     // Reposition on scroll/resize
     this._onWindowResize = function () {
-      if (self._isOpen) self._positionDropdown();
+      if (self._isOpen) {
+        self._openMinWidth = 0;
+        self._positionDropdown();
+      }
     };
     window.addEventListener('resize', this._onWindowResize);
 
@@ -602,6 +605,7 @@
   SelectR.prototype._openDropdown = function () {
     if (this._isOpen || this.opts.disabled) return;
     this._isOpen = true;
+    this._openMinWidth = 0;
     this._closeDrawer(); // close drawer when dropdown opens
 
     this.wrapper.classList.add('selectr-open');
@@ -609,13 +613,14 @@
     this.control.setAttribute('aria-expanded', 'true');
     this.dropdown.classList.add('open');
 
-    this._positionDropdown();
-
     if (this.opts.ajax) {
-      // Always call ajaxSearch on open to ensure options are reset to current query
+      // Position immediately with control width, then re-measure once AJAX options render
+      this._positionDropdown();
       this._ajaxSearch(this._query);
     } else {
+      // Render options first so _positionDropdown can measure full option width
       this._filterItems(this._query);
+      this._positionDropdown();
     }
 
     if (this.searchInput) {
@@ -628,6 +633,7 @@
   SelectR.prototype._close = function () {
     if (!this._isOpen) return;
     this._isOpen = false;
+    this._openMinWidth = 0;
     this.wrapper.classList.remove('selectr-open');
     this.control.classList.remove('selectr-open');
     this.control.setAttribute('aria-expanded', 'false');
@@ -653,11 +659,13 @@
   SelectR.prototype._positionDropdown = function () {
     var pos = this.opts.position;
     var rect = this.wrapper.getBoundingClientRect();
-    
+    var viewportWidth = document.documentElement.clientWidth || window.innerWidth;
+    var edgeMargin = 8;
+
     var spaceBelow = window.innerHeight - rect.bottom;
     var spaceAbove = rect.top;
     var ddHeight = Math.min(this.opts.maxHeight + 100, 320);
-    
+
     var dropUp = false;
     if (pos === 'up') {
       dropUp = true;
@@ -666,7 +674,7 @@
         dropUp = true;
       }
     }
-    
+
     if (dropUp) {
       this.wrapper.classList.remove('selectr-drop-down');
       this.wrapper.classList.add('selectr-drop-up');
@@ -678,29 +686,82 @@
       this.dropdown.classList.remove('selectr-drop-up');
       this.dropdown.classList.add('selectr-drop-down');
     }
-    
+
     if (this.opts.appendToBody) {
       this.dropdown.style.setProperty('position', 'absolute', 'important');
       this.dropdown.style.setProperty('z-index', '9999', 'important');
-      
-      // Override any cached CSS that might have min-width: 100%
-      var widthVal = this.opts.dropdownWidth || rect.width + 'px';
-      this.dropdown.style.setProperty('width', widthVal, 'important');
-      this.dropdown.style.setProperty('min-width', widthVal, 'important');
-      this.dropdown.style.setProperty('max-width', widthVal, 'important');
-      
+
+      var maxAllowedWidth = Math.max(rect.width, viewportWidth - edgeMargin * 2);
+      var finalWidth;
+
+      if (this.opts.dropdownWidth) {
+        this.dropdown.style.setProperty('width', this.opts.dropdownWidth, 'important');
+        this.dropdown.style.setProperty('min-width', this.opts.dropdownWidth, 'important');
+        this.dropdown.style.setProperty('max-width', this.opts.dropdownWidth, 'important');
+        finalWidth = Math.ceil(this.dropdown.getBoundingClientRect().width) || rect.width;
+      } else {
+        var floorWidth = Math.min(maxAllowedWidth, Math.max(rect.width, this._openMinWidth || 0));
+
+        // Let dropdown expand naturally at left:0 to measure full width of widest option without edge shrinkage
+        this.dropdown.style.setProperty('left', '0px', 'important');
+        this.dropdown.style.setProperty('right', 'auto', 'important');
+        this.dropdown.style.setProperty('width', 'max-content', 'important');
+        this.dropdown.style.setProperty('min-width', Math.ceil(floorWidth) + 'px', 'important');
+        this.dropdown.style.setProperty('max-width', Math.floor(maxAllowedWidth) + 'px', 'important');
+
+        var ddWidth = Math.ceil(this.dropdown.getBoundingClientRect().width);
+
+        // Compensate if vertical scrollbar or flex layout clipped any option text
+        var maxClip = 0;
+        if (this.optionsList) {
+          var textEls = this.optionsList.querySelectorAll('.selectr-option-text, .selectr-option-desc');
+          for (var i = 0; i < textEls.length; i++) {
+            var diff = textEls[i].scrollWidth - textEls[i].clientWidth;
+            if (diff > maxClip) maxClip = diff;
+          }
+        }
+
+        finalWidth = Math.min(
+          maxAllowedWidth,
+          Math.max(floorWidth, ddWidth + (maxClip > 0 ? Math.ceil(maxClip) + 4 : 0))
+        );
+        this._openMinWidth = finalWidth;
+
+        var widthPx = Math.ceil(finalWidth) + 'px';
+        this.dropdown.style.setProperty('width', widthPx, 'important');
+        this.dropdown.style.setProperty('min-width', widthPx, 'important');
+        this.dropdown.style.setProperty('max-width', Math.floor(maxAllowedWidth) + 'px', 'important');
+      }
+
       // Safe scroll coordinates for all browsers
       var scrollX = window.pageXOffset || document.documentElement.scrollLeft || 0;
       var scrollY = window.pageYOffset || document.documentElement.scrollTop || 0;
-      
-      this.dropdown.style.setProperty('left', (rect.left + scrollX) + 'px', 'important');
-      
+
+      // Keep expanded dropdown within viewport horizontal bounds
+      var viewportLeft = rect.left;
+      if (viewportLeft + finalWidth > viewportWidth - edgeMargin) {
+        viewportLeft = Math.max(edgeMargin, viewportWidth - edgeMargin - finalWidth);
+      }
+      if (viewportLeft < edgeMargin) {
+        viewportLeft = edgeMargin;
+      }
+      this.dropdown.style.setProperty('left', (viewportLeft + scrollX) + 'px', 'important');
+
       if (dropUp) {
         this.dropdown.style.setProperty('top', 'auto', 'important');
         this.dropdown.style.setProperty('bottom', (document.documentElement.scrollHeight - (rect.top + scrollY)) + 'px', 'important');
       } else {
         this.dropdown.style.setProperty('bottom', 'auto', 'important');
         this.dropdown.style.setProperty('top', (rect.bottom + scrollY) + 'px', 'important');
+      }
+    } else if (!this.opts.dropdownWidth) {
+      // Inline dropdown: keep inside right viewport edge if wider than control
+      this.dropdown.style.left = '0';
+      this.dropdown.style.right = 'auto';
+      var inlineRect = this.dropdown.getBoundingClientRect();
+      if (inlineRect.right > viewportWidth - edgeMargin) {
+        this.dropdown.style.left = 'auto';
+        this.dropdown.style.right = '0';
       }
     }
   };
@@ -1017,10 +1078,15 @@
     }
 
     this.optionsList.appendChild(fragment);
-    
+
     // Smart Highlight first item automatically
     if (query && query.length > 0) {
       this._moveHighlight(1);
+    }
+
+    // Re-measure width & clamp position whenever options render while open (e.g. AJAX/infinite scroll)
+    if (this._isOpen) {
+      this._positionDropdown();
     }
   };
 

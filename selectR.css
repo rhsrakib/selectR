@@ -319,7 +319,9 @@
 .selectr-dropdown {
   position: absolute;
   z-index: 9999;
-  width: 100%;
+  min-width: 100%;
+  width: max-content;
+  max-width: calc(100vw - 16px);
   background-color: #ffffff;
   border: 1px solid #ced4da;
   border-radius: 0.375rem;
